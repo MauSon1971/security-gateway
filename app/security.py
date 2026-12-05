@@ -110,3 +110,46 @@ def verify_seal(
         return False, "expired", None
 
     return True, "ok", claims
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# 0.5.0 · Sello POR CONSUMIDOR, verificable en la base del consumidor (#1124 E2 A · #1129 A)
+#
+# El sello de arriba (0.1–0.4) no lleva el sha256 del fichero —no ata el contenido— y se firma
+# con la clave MAESTRA: quien lo verifique necesita la maestra y con ella puede fabricar sellos
+# de cualquiera. Éste:
+#   · ata el contenido: sha256, bytes, mime, veredicto, checks, scan_id;
+#   · se firma con una clave DERIVADA por consumidor, HKDF-SHA256(maestra, "gw-sello:<consumidor>"):
+#     la base de `pills` guarda la suya y sólo puede verificar (o fabricar) sellos de `pills`.
+# Contrato byte a byte = `cortex-flux/flux/cortex_flux/gateway.py` (`derivar_clave`, `sellar`), que
+# es lo que `pills.registrar_escaneo` (pills/sql/008) ya verifica.
+#   base64url(json {v, kid, consumidor, sha256(hex), bytes, mime, veredicto, checks, sealed_at, exp,
+#                   scan_id}) "." base64url(HMAC-SHA256(clave_derivada, parte1))
+# Aditivo: el sello de siempre sigue saliendo igual en `seal_hmac`.
+# ════════════════════════════════════════════════════════════════════════════
+
+def derivar_clave(maestra: bytes, consumidor: str) -> bytes:
+    """HKDF-SHA256 (RFC 5869) sin sal, info `gw-sello:<consumidor>`, 32 bytes (un solo bloque)."""
+    prk = hmac.new(b"\0" * 32, maestra, hashlib.sha256).digest()
+    return hmac.new(prk, f"gw-sello:{consumidor}".encode() + b"\x01", hashlib.sha256).digest()
+
+
+def kid_de(maestra: bytes) -> str:
+    """Identifica la clave maestra (rotar = kid nuevo) sin revelar nada útil de ella."""
+    return "sg1-" + hashlib.sha256(b"kid:" + maestra).hexdigest()[:12]
+
+
+def sellar_consumidor(maestra: bytes, consumidor: str, sha256_hex: str, n_bytes: int, mime: str,
+                      veredicto: str, checks: dict, ttl_hours: int, scan_id: str,
+                      ahora: int | None = None) -> tuple[str, str]:
+    """Devuelve (sello, kid)."""
+    import time as _time
+    t = int(ahora if ahora is not None else _time.time())
+    kid = kid_de(maestra)
+    carga = _b64url_encode(json.dumps(
+        {"v": 1, "kid": kid, "consumidor": consumidor, "sha256": sha256_hex, "bytes": n_bytes,
+         "mime": mime, "veredicto": veredicto, "checks": checks, "sealed_at": t,
+         "exp": t + int(ttl_hours) * 3600, "scan_id": scan_id},
+        separators=(",", ":")).encode("utf-8"))
+    firma = _b64url_encode(hmac.new(derivar_clave(maestra, consumidor), carga.encode(), hashlib.sha256).digest())
+    return f"{carga}.{firma}", kid

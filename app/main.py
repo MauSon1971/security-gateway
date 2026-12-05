@@ -8,10 +8,13 @@ Endpoints:
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import mimetypes
 import logging
 import os
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -28,7 +31,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from . import __version__
 from .settings import Settings
-from .security import sign_seal
+from .security import sellar_consumidor, sign_seal
 from .schemas import (
     HealthResponse,
     ScanAttachmentResponse,
@@ -583,7 +586,18 @@ def _scan_attachment_sync(data: bytes, filename: str, source_id: str,
     reason = None
     if findings:
         reason = f"{findings[0]['categoria']}:{findings[0]['detalle']}"
+    # 0.5.0 · sello por consumidor (#1124 E2 A · #1129 A). Sólo con consumidor IDENTIFICADO: un
+    # «anonimo» en transición no tiene base que lo verifique, y derivarle clave no sirve de nada.
+    sello_c = kid = None
+    if consumer.name and consumer.name != "anonimo":
+        sello_c, kid = sellar_consumidor(
+            settings.hmac_key, consumer.name, hashlib.sha256(data).hexdigest(), len(data),
+            mimetypes.guess_type(filename)[0] or "application/octet-stream",
+            "limpio" if verdict == "pass" else "rechazado", dict(checks),
+            settings.seal_ttl_hours, f"scan-{uuid.uuid4().hex}")
     return ScanAttachmentResponse(
+        sello_consumidor=sello_c,
+        sello_kid=kid,
         malware_scan=verdict,
         engine=malware.engine,
         seal_hmac=seal,
