@@ -44,6 +44,11 @@ class ScanAttachmentResponse(BaseModel):
     findings: list[dict[str, str]] = Field(default_factory=list)
     consumer: str | None = None
     capas: dict[str, Any] = Field(default_factory=dict)
+    # 0.5.0 (#1124 E2): sello con el sha256 del fichero, firmado con la clave DERIVADA para
+    # `consumer`. Sale para todo veredicto («limpio» o «rechazado»): el consumidor tiene que
+    # poder registrar también lo que NO pasa. Sin consumidor identificado, no sale.
+    sello_consumidor: str | None = None
+    sello_kid: str | None = None
 
 
 class HealthResponse(BaseModel):

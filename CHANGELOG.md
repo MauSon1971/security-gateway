@@ -1,5 +1,31 @@
 # Security Gateway · CHANGELOG
 
+## [0.5.0] · 2026-12-05 · sello por consumidor, verificable en su base (#1124 E2 A · #1129 A)
+
+El sello de 0.1–0.4 no lleva el sha256 del fichero (no ata el contenido) y se firma con la clave
+MAESTRA: quien lo verifique necesita la maestra y con ella fabrica sellos de cualquiera. Lo pidió la
+sesión PILLS (INBOX/SECURITUS.md, 4 y 5-dic) para que `pills.registrar_escaneo` lo verifique en la BD.
+
+### Added
+- `scan-attachment` devuelve `sello_consumidor` y `sello_kid` para todo consumidor IDENTIFICADO (no
+  para `anonimo`): `base64url(json {v, kid, consumidor, sha256, bytes, mime, veredicto, checks,
+  sealed_at, exp, scan_id}).base64url(HMAC-SHA256(clave_derivada, parte1))`.
+- Clave derivada por consumidor: HKDF-SHA256(maestra, `gw-sello:<consumidor>`), sin sal, 32 bytes
+  (`security.derivar_clave`). Con la suya, un consumidor sólo verifica —o fabrica— sellos propios.
+- `veredicto` = `limpio` o `rechazado`: también se sella lo que NO pasa, para que el consumidor
+  registre el bloqueo (pills 010: un fichero no limpio queda bloqueado).
+- `kid` = `sg1-` + 12 hex de sha256(`kid:` + maestra): rotar la maestra cambia el kid.
+- `tests/test_sello_por_consumidor.py`: contrato byte a byte contra la referencia del consumidor
+  (`cortex-flux/flux/cortex_flux/gateway.py`), clave de otro consumidor y maestra no verifican, anónimo
+  sin sello, rechazado sellado como `rechazado`.
+
+### Sin cambios
+- `seal_hmac` sale exactamente igual que en 0.4.1 (cortex-comms y WALLY no notan nada).
+
+### Pendiente
+- Entregar la clave derivada de `pills` a su base (`pills.fijar_clave_gateway(kid, clave)`) cuando
+  las pills salgan del Lab; hoy sólo existen en el Lab.
+
 ## [0.4.1] · 2026-11-16 · 861 · clasificador en sombra (#876 A)
 
 La instalación de 0.4.0 volvió atrás sola: con el modelo real (Meta PG2-86M) y el
