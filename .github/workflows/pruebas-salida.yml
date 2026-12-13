@@ -28,4 +28,4 @@ jobs:
       - name: Pruebas
         env:
           SG_ANTHROPIC_API_KEY: ""
-        run: python -m pytest -q tests/test_salida_anthropic.py tests/test_sello_por_consumidor.py tests/test_dlp.py
+        run: python -m pytest -q tests/test_salida_anthropic.py tests/test_salida_061.py tests/test_sello_por_consumidor.py tests/test_dlp.py

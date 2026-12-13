@@ -1,5 +1,32 @@
 # Security Gateway · CHANGELOG
 
+## [0.6.1] · 2026-12-13 · «Lectura con IA» en producción: gasto por empresa (Bridge «lectura-con-ia-configurador-261213» A)
+
+### Added
+- Consumidor `flux-lectura` (`claude-haiku-5-5`). Contabilidad y tope MENSUAL POR EMPRESA: la cabecera
+  `X-SG-Empresa` es obligatoria (falta → 400; empresa fuera de la lista KUG·MSN·MAN·TSC·TPL·PWF → 403);
+  tope de 20 $/mes por empresa (`tope_usd_mes_por_empresa`, excepciones en `topes_usd_mes`).
+- `GET /salida/gasto?mes=AAAA-MM` → `{"mes","moneda":"EUR","por_empresa":{EMP:{"gasto","llamadas","tope",
+  "gasto_usd","tope_usd"}},"eur_por_usd"}`. Sólo para LECTORES (`[lectores]` de la config): el primero,
+  `projects-gasto`, que no puede usar `/salida/anthropic` (403). Sin token → 401; no lector → 403.
+- DLP de secretos para lo que sale (`guards/dlp.py · scan_secretos`): claves privadas, claves de API
+  (Anthropic, OpenAI, AWS, GitHub, Google, Slack, Stripe), JWT, URL con contraseña y «password=…».
+  Tipo `secreto` en `dlp_bloquear`. `scan_dlp` (lo que ENTRA) no cambia.
+
+### Changed
+- Cota previa del coste con tokens VISUALES: ⌈ancho/28⌉ × ⌈alto/28⌉ tras reducir el lado largo a
+  2576 px, con techo de 4784 por imagen (dimensiones leídas de la cabecera PNG/JPEG/GIF/WebP); PDF por
+  páginas; texto por caracteres. 0.6.0 contaba 1 token por cada 3 bytes y reservó 2,51 € para una
+  petición que costó menos de un céntimo; cinco A4 a 300 ppp ahora reservan < 0,01 €.
+- El libro de gasto guarda DÓLARES y llamadas (`v: 2`); los euros salen de `eur_por_usd`.
+  El libro `v: 1` de 0.6.0 (euros a 1,0 €/$, o sea dólares) se lee y se migra a `v: 2`; una versión
+  desconocida sigue siendo ilegible (no sale nada).
+- `eur_por_usd = 0,95` (SAdmin, 13-dic; BCE 11-dic: 1 € = 1,0820 $ ≈ 0,924 €/$).
+- Tope superado → **429** (antes 402) con `x-should-retry: false` y, si es mensual, `retry-after`
+  hasta el día 1.
+- `flux-medicion` bloquea también `secreto`. `flux-lectura` no bloquea NIF/NIE/IBAN (son su materia).
+- `max_cuerpo_bytes` por consumidor (≤ 32 MB, el límite de la Messages API; cinco A4 caben).
+
 ## [0.6.0] · 2026-12-13 · salida controlada hacia la API de Anthropic (Bridge #1381 A)
 
 Hasta 0.5.0 el Gateway sólo escaneaba lo que ENTRA; para llamar a Claude cada consumidor necesitaba

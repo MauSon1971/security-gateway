@@ -6,6 +6,7 @@ Endpoints:
     POST /gateway/scan-text
     POST /gateway/scan-attachment
     POST /salida/anthropic/v1/messages   (0.6.0 · salida controlada a Anthropic)
+    GET  /salida/gasto?mes=AAAA-MM       (0.6.1 · gasto por empresa, sólo lectura)
 """
 from __future__ import annotations
 
@@ -64,7 +65,7 @@ class JsonFormatter(logging.Formatter):
                      "consumer", "auth", "prescan_matched", "windows", "latency_ms",
                      "clasificador_riesgo", "clasificador_revisar", "clasificador_modo",
                      "modelo", "stream", "status", "veredicto", "tokens", "coste_eur", "gasto_eur",
-                     "adjuntos", "dlp"):
+                     "adjuntos", "dlp", "empresa", "tokens_estimados", "coste_usd"):
             if hasattr(record, attr):
                 obj[attr] = getattr(record, attr)
         if record.exc_info:
@@ -681,6 +682,24 @@ async def salida_anthropic(request: Request) -> Response:
     _METRIC_CONSUMER.labels(consumer=name, auth="token", endpoint=request.url.path).inc()
     cuerpo = await request.body()
     return await salida.enviar(name, cuerpo, {k.lower(): v for k, v in request.headers.items()})
+
+
+@app.get("/salida/gasto")
+async def salida_gasto(request: Request, mes: str | None = None) -> Response:
+    """Gasto del mes por empresa (0.6.1). Sólo para consumidores LECTORES de `config/salida.toml`
+    (p. ej. `projects-gasto`), que no pueden usar `/salida/anthropic`. Sin contenido: importes,
+    llamadas y topes."""
+    salida: Salida | None = _state.get("salida")
+    reg: ConsumerRegistry | None = _state.get("consumers")
+    if salida is None or reg is None:
+        return error_salida(503, "api_error", "salida_no_lista")
+    tok = _token_salida(request)
+    name = reg.lookup(tok) if tok else None
+    if name is None:
+        return error_salida(401, "authentication_error",
+                            "consumer_token_invalido" if tok else "consumer_token_requerido")
+    reg._note(name)
+    return salida.gasto(name, mes)
 
 
 # ============================================================

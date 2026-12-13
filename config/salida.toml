@@ -1,4 +1,5 @@
-# Security Gateway 0.6.0 · salida controlada hacia la API de Anthropic (Bridge #1381 A).
+# Security Gateway 0.6.1 · salida controlada hacia la API de Anthropic (Bridge #1381 A; 0.6.1:
+# «lectura-con-ia-configurador-261213» A).
 #
 # Este fichero NO lleva secretos: la clave de Anthropic vive sólo en el entorno del servicio
 # (SG_ANTHROPIC_API_KEY en /etc/security-gateway/.env, entregada con rotate.sh). Se relee solo
@@ -9,11 +10,28 @@
 url_anthropic = "https://api.anthropic.com"
 version_api = "2023-06-01"         # anthropic-version que se manda si el consumidor no manda otra
 timeout_s = 600
-max_cuerpo_bytes = 33554432        # 32 MB, el límite de la Messages API
-# Los topes son en euros y los precios oficiales en dólares. 1,00 € por 1 $ cuenta el gasto
-# POR ENCIMA de lo real mientras el dólar valga menos que el euro (lado seguro del tope).
-# Ajustarlo al cambio del BCE si se quiere afinar.
-eur_por_usd = 1.0
+# 32 MB: el límite de la Messages API para la petición entera; más no sirve, Anthropic lo rechaza.
+# Cinco escaneos A4 (JPEG a 200-300 ppp, 1-2 MB cada uno, ×1,33 en base64) caben de sobra.
+max_cuerpo_bytes = 33554432
+cabecera_empresa = "X-SG-Empresa"
+# El libro guarda DÓLARES (lo que cobra Anthropic); los euros salen de aquí.
+# 0,95 €/$ fijado por el SAdmin el 13-dic-2026. Referencia: BCE, cambio de referencia del
+# 11-dic-2026, 1 € = 1,0820 $ (≈ 0,924 €/$); 0,95 cuenta ~3 % de más, lado seguro del tope.
+# Fuente: ecb.europa.eu › euro reference exchange rates › USD.
+eur_por_usd = 0.95
+
+# ── Cota previa del coste (0.6.1) ─────────────────────────────────────────────────────────
+# Antes de salir se reserva lo máximo que puede costar la petición. 0.6.0 contaba 1 token por cada
+# 3 bytes del cuerpo y reservó 2,51 € para cinco escaneos que costaron menos de un céntimo.
+# Ahora: imagen = ⌈ancho/28⌉ × ⌈alto/28⌉ tras reducir el lado largo a max_lado_px, con techo
+# max_tokens_imagen; PDF = páginas × tokens_por_pagina_pdf; texto = caracteres / 3; salida = max_tokens.
+[estimacion]
+px_por_token = 28
+max_lado_px = 2576
+max_tokens_imagen = 4784
+tokens_por_pagina_pdf = 6500
+caracteres_por_token = 3.0
+tokens_fijos = 200
 
 # ── Precios en dólares por millón de tokens ───────────────────────────────────────────────
 # Fuente: web oficial de precios de Anthropic, consultada por FIERRITUS el
@@ -38,7 +56,14 @@ tramos = [
 #   tope_eur           tope de gasto acumulado (en euros)
 #   periodo            "total" (no se reinicia) | "mes" (se reinicia el día 1, UTC)
 #   dlp_bloquear       tipos de DLP que impiden salir (los demás se registran y salen):
-#                      card · nif · nie · iban · email_third_party · phone
+#                      card · nif · nie · iban · email_third_party · phone · secreto
+#                      («secreto» = claves privadas, claves de API, JWT, URL con contraseña,
+#                      «password=…»: guards/dlp.py · scan_secretos). El DLP sólo ve TEXTO: lo que
+#                      va dentro de una imagen escaneada no lo puede leer.
+#   tope_eur           tope del consumidor (opcional si factura por empresa)
+#   empresas + tope_usd_mes_por_empresa   contabilidad por empresa: cabecera X-SG-Empresa
+#                      obligatoria, tope MENSUAL en dólares por empresa (topes_usd_mes = excepciones)
+#   max_cuerpo_bytes   tope del cuerpo para este consumidor (≤ el general)
 #   herramientas_servidor  false → 403 si el cuerpo pide herramientas que ejecuta Anthropic
 #                      (web_search, web_fetch, code_execution…) o mcp_servers
 #   betas              cabeceras anthropic-beta permitidas (el resto se quita)
@@ -48,8 +73,28 @@ modelos = ["claude-haiku-5-5"]
 tope_eur = 2.0
 periodo = "total"
 # Mide OCR sobre facturas: NIF e IBAN son su materia, bloquearlos lo dejaría sin uso. Una tarjeta
-# (PCI) no tiene por qué ir nunca. Ampliar o reducir esta lista es decisión de SECURITUS.
-dlp_bloquear = ["card"]
+# (PCI) no tiene por qué ir nunca, ni una clave o credencial. Decisión de SECURITUS.
+dlp_bloquear = ["card", "secreto"]
 herramientas_servidor = false
 betas = []
 max_tokens = 8192
+
+# «Lectura con IA» en producción, opcional por empresa (Bridge «lectura-con-ia-configurador-261213» A).
+[consumidores.flux-lectura]
+modelos = ["claude-haiku-5-5"]
+periodo = "mes"
+empresas = ["KUG", "MSN", "MAN", "TSC", "TPL", "PWF"]
+tope_usd_mes_por_empresa = 20.0
+# topes_usd_mes = { MSN = 40.0 }      # excepción por empresa, si hace falta
+# Lee facturas: NIF, NIE e IBAN son su materia y salen por diseño. No salen nunca una tarjeta
+# completa ni claves o credenciales. Teléfonos y correos se registran.
+dlp_bloquear = ["card", "secreto"]
+herramientas_servidor = false
+betas = []
+max_tokens = 8192
+max_cuerpo_bytes = 33554432
+
+# ── Lectores: sólo GET /salida/gasto, nunca /salida/anthropic ─────────────────────────────
+# El nombre es el de consumers.tokens; `consumidores` = de quién puede ver el gasto por empresa.
+[lectores.projects-gasto]
+consumidores = ["flux-lectura"]
