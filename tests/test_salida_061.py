@@ -252,3 +252,16 @@ def test_scan_dlp_de_entrada_no_cambia() -> None:
     assert not any(h["kind"].startswith("secreto") for h in hits)
     assert scan_secretos("AKIAIOSFODNN7EXAMPLE")[0]["matched"].endswith("LE")
     assert "AKIAIOSFODNN7EXAMPLE" not in json.dumps(scan_secretos("AKIAIOSFODNN7EXAMPLE"))
+
+
+def test_libro_de_la_060_se_migra(tmp_path) -> None:
+    """Producción sirvió 0.6.0 con libro v1 (euros a 1,0 €/$ = dólares): no puede quedar ilegible."""
+    f = tmp_path / "gasto.json"
+    f.write_text(json.dumps({"v": 1, "gasto": {"flux-medicion": {"total": 0.0123}}}))
+    lib = LibroGasto(str(f))
+    assert lib.error is None and lib.gastado("flux-medicion", "total") == pytest.approx(0.0123)
+    lib.cerrar([("flux-medicion", "total", 2.0)], 0.0, 0.001, llamada=True)
+    d = json.loads(f.read_text())
+    assert d["v"] == 2 and d["gasto"]["flux-medicion"]["total"] == {"usd": pytest.approx(0.0133), "n": 1}
+    f.write_text(json.dumps({"v": 7, "gasto": {}}))
+    assert LibroGasto(str(f)).error                      # versión desconocida → ilegible (no sale)

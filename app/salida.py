@@ -362,10 +362,17 @@ class LibroGasto:
         try:
             with open(self.ruta, encoding="utf-8") as fh:
                 d = json.load(fh)
-            if d.get("v") != 2:
+            if d.get("v") == 1:
+                # Libro de 0.6.0: euros a eur_por_usd = 1,0 (fijo en 0.6.0) → el número ES el dólar.
+                # No guardaba llamadas. Se migra al primer apunte (se escribe ya en v2).
+                self._datos = {s: {p: {"usd": float(x), "n": 0} for p, x in ps.items()}
+                               for s, ps in d["gasto"].items()}
+                log.warning("salida_libro_v1_migrado", extra={"event": "salida_libro_v1_migrado"})
+            elif d.get("v") == 2:
+                self._datos = {s: {p: {"usd": float(x["usd"]), "n": int(x["n"])} for p, x in ps.items()}
+                               for s, ps in d["gasto"].items()}
+            else:
                 raise ValueError(f"versión {d.get('v')!r}")
-            self._datos = {s: {p: {"usd": float(x["usd"]), "n": int(x["n"])} for p, x in ps.items()}
-                           for s, ps in d["gasto"].items()}
         except FileNotFoundError:
             self._datos = {}
         except (OSError, ValueError, AttributeError, KeyError, TypeError) as e:

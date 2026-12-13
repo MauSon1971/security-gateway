@@ -19,6 +19,8 @@
   páginas; texto por caracteres. 0.6.0 contaba 1 token por cada 3 bytes y reservó 2,51 € para una
   petición que costó menos de un céntimo; cinco A4 a 300 ppp ahora reservan < 0,01 €.
 - El libro de gasto guarda DÓLARES y llamadas (`v: 2`); los euros salen de `eur_por_usd`.
+  El libro `v: 1` de 0.6.0 (euros a 1,0 €/$, o sea dólares) se lee y se migra a `v: 2`; una versión
+  desconocida sigue siendo ilegible (no sale nada).
 - `eur_por_usd = 0,95` (SAdmin, 13-dic; BCE 11-dic: 1 € = 1,0820 $ ≈ 0,924 €/$).
 - Tope superado → **429** (antes 402) con `x-should-retry: false` y, si es mensual, `retry-after`
   hasta el día 1.
