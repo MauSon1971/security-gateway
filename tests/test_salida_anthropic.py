@@ -39,7 +39,7 @@ tramos = [ { hasta = 100000, entrada = 0.10, salida = 0.50 }, { hasta = 0, entra
 modelos = ["claude-haiku-5-5"]
 tope_eur = 2.0
 periodo = "total"
-dlp_bloquear = ["card"]
+dlp_bloquear = ["card", "secreto"]
 herramientas_servidor = false
 betas = []
 max_tokens = 8192
@@ -184,7 +184,7 @@ def test_reenvia_y_cuenta_el_coste(entorno, caplog) -> None:
     assert float(r.headers["X-SG-Coste-EUR"]) == pytest.approx(0.0002)
     assert float(r.headers["X-SG-Gasto-EUR"]) == pytest.approx(0.0002)
     assert r.headers["request-id"] == "req_falso"
-    assert json.loads((tmp / "gasto.json").read_text())["gasto"]["flux-medicion"]["total"] == pytest.approx(0.0002)
+    assert json.loads((tmp / "gasto.json").read_text())["gasto"]["flux-medicion"]["total"]["usd"] == pytest.approx(0.0002)
     rec = [x for x in caplog.records if getattr(x, "event", "") == "salida_anthropic"][-1]
     assert (rec.consumer, rec.modelo, rec.veredicto) == ("flux-medicion", MODELO, "ok")
     assert rec.tokens["input_tokens"] == 1000 and rec.tokens["output_tokens"] == 200
@@ -220,21 +220,21 @@ def leer_config_desde(texto: str, tmp: Path | None = None):
 
 
 # ───────────────────────────────────────────── tope
-def test_tope_superado_402_con_el_gasto(entorno) -> None:
+def test_tope_superado_429_con_el_gasto(entorno) -> None:
     c, falso, tmp = entorno
     # ya gastados 1,9999 € de 2 €
-    (tmp / "gasto.json").write_text(json.dumps({"v": 1, "gasto": {"flux-medicion": {"total": 1.9999}}}))
+    (tmp / "gasto.json").write_text(json.dumps({"v": 2, "gasto": {"flux-medicion": {"total": {"usd": 1.9999, "n": 9}}}}))
     gw._state["salida"].libro = LibroGasto(str(tmp / "gasto.json"))
     r = _post(c, _cuerpo(max_tokens=1000))       # cota 0,0005 $ de salida: no cabe
-    assert r.status_code == 402
+    assert r.status_code == 429 and r.headers["x-should-retry"] == "false"
     e = r.json()["error"]
     assert e["type"] == "tope_gasto_superado" and e["gastado_eur"] == pytest.approx(1.9999) and e["tope_eur"] == 2.0
     assert falso.peticiones == []
     # y del todo superado
-    (tmp / "gasto.json").write_text(json.dumps({"v": 1, "gasto": {"flux-medicion": {"total": 2.0}}}))
+    (tmp / "gasto.json").write_text(json.dumps({"v": 2, "gasto": {"flux-medicion": {"total": {"usd": 2.0, "n": 10}}}}))
     gw._state["salida"].libro = LibroGasto(str(tmp / "gasto.json"))
     r = _post(c, _cuerpo(max_tokens=1))
-    assert r.status_code == 402 and "superado" in r.json()["error"]["message"]
+    assert r.status_code == 429 and "superado" in r.json()["error"]["message"]
     assert falso.peticiones == []
 
 
@@ -246,7 +246,7 @@ def test_el_tope_no_se_rebasa_peticion_a_peticion(entorno) -> None:
     falso.usage = {"input_tokens": 500, "output_tokens": 4000}      # 0,00205 $ cada una
     codigos = [_post(c, _cuerpo(max_tokens=4000)).status_code for _ in range(4)]
     # la 3.ª ya no cabe: 0,0041 gastado + hasta 0,002 de esta > 0,005
-    assert codigos == [200, 200, 402, 402]
+    assert codigos == [200, 200, 429, 429]
     g = gw._state["salida"].libro.gastado("flux-medicion", "total")
     assert g == pytest.approx(0.0041) and g <= 0.005
     # el gasto sobrevive a un reinicio (otro libro sobre el mismo fichero)
