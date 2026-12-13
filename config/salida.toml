@@ -1,0 +1,55 @@
+# Security Gateway 0.6.0 · salida controlada hacia la API de Anthropic (Bridge #1381 A).
+#
+# Este fichero NO lleva secretos: la clave de Anthropic vive sólo en el entorno del servicio
+# (SG_ANTHROPIC_API_KEY en /etc/security-gateway/.env, entregada con rotate.sh). Se relee solo
+# cuando cambia (mtime): subir un tope o añadir un modelo no exige reiniciar.
+# Ruta: SG_SALIDA_CONFIG (por omisión, este fichero dentro del árbol del Gateway).
+
+[general]
+url_anthropic = "https://api.anthropic.com"
+version_api = "2023-06-01"         # anthropic-version que se manda si el consumidor no manda otra
+timeout_s = 600
+max_cuerpo_bytes = 33554432        # 32 MB, el límite de la Messages API
+# Los topes son en euros y los precios oficiales en dólares. 1,00 € por 1 $ cuenta el gasto
+# POR ENCIMA de lo real mientras el dólar valga menos que el euro (lado seguro del tope).
+# Ajustarlo al cambio del BCE si se quiere afinar.
+eur_por_usd = 1.0
+
+# ── Precios en dólares por millón de tokens ───────────────────────────────────────────────
+# Fuente: web oficial de precios de Anthropic, consultada por FIERRITUS el
+# 13-dic-2026: Claude Haiku 5.5 = 0,10 $/MTok de entrada y 0,50 $/MTok de salida para prompts de
+# hasta 100.000 tokens. El tramo de más de 100.000 (0,50 $ / 2,50 $) sale de la tabla de modelos de
+# la documentación de Anthropic (caché del 3-nov-2026); FIERRITUS no lo verificó el 13-dic.
+# Caché: escritura a 2× la entrada (el caso caro, TTL de 1 h; la de 5 min es 1,25×) y lectura a
+# 0,1×, multiplicadores publicados por Anthropic. Contar de más es el lado seguro del tope.
+# El tramo se elige por los tokens TOTALES del prompt (entrada + caché escrita + caché leída).
+[precios."claude-haiku-5-5"]
+cache_escritura_x = 2.0
+cache_lectura_x = 0.1
+tramos = [
+  { hasta = 100000, entrada = 0.10, salida = 0.50 },
+  { hasta = 0,      entrada = 0.50, salida = 2.50 },   # hasta = 0 → sin límite
+]
+
+# ── Consumidores autorizados a salir ──────────────────────────────────────────────────────
+# El nombre es el de /etc/security-gateway/consumers.tokens. Quien no esté aquí recibe 403
+# aunque tenga token del Gateway; sin token, 401.
+#   modelos            lista blanca de modelos
+#   tope_eur           tope de gasto acumulado (en euros)
+#   periodo            "total" (no se reinicia) | "mes" (se reinicia el día 1, UTC)
+#   dlp_bloquear       tipos de DLP que impiden salir (los demás se registran y salen):
+#                      card · nif · nie · iban · email_third_party · phone
+#   herramientas_servidor  false → 403 si el cuerpo pide herramientas que ejecuta Anthropic
+#                      (web_search, web_fetch, code_execution…) o mcp_servers
+#   betas              cabeceras anthropic-beta permitidas (el resto se quita)
+#   max_tokens         tope por petición
+[consumidores.flux-medicion]
+modelos = ["claude-haiku-5-5"]
+tope_eur = 2.0
+periodo = "total"
+# Mide OCR sobre facturas: NIF e IBAN son su materia, bloquearlos lo dejaría sin uso. Una tarjeta
+# (PCI) no tiene por qué ir nunca. Ampliar o reducir esta lista es decisión de SECURITUS.
+dlp_bloquear = ["card"]
+herramientas_servidor = false
+betas = []
+max_tokens = 8192

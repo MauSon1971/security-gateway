@@ -1,5 +1,46 @@
 # Security Gateway · CHANGELOG
 
+## [0.6.0] · 2026-12-13 · salida controlada hacia la API de Anthropic (Bridge #1381 A)
+
+Hasta 0.5.0 el Gateway sólo escaneaba lo que ENTRA; para llamar a Claude cada consumidor necesitaba
+su propia clave de Anthropic, sin tope ni registro común. Ahora la clave vive sólo aquí.
+
+### Added
+- `POST /salida/anthropic/v1/messages`: el mismo cuerpo que la Messages API, con o sin `stream`. El
+  SDK oficial sirve tal cual: `base_url="http://127.0.0.1:8850/salida/anthropic"` y como `api_key` el
+  token del consumidor en `consumers.tokens` (llega en `x-api-key`; también `X-SG-Token`/`Bearer`).
+- Sólo consumidores IDENTIFICADOS: anónimo o token malo → 401 (aquí no hay transición). Lista blanca
+  de consumidores y de modelos por consumidor en `config/salida.toml` (→ 403). Primer consumidor:
+  `flux-medicion`, modelo `claude-haiku-5-5`, tope 2 €.
+- Clave de Anthropic: `SG_ANTHROPIC_API_KEY` en el entorno del servicio (`/etc/security-gateway/.env`,
+  entregada con `rotate.sh`). Se manda sólo a Anthropic; nunca vuelve al consumidor, ni al log, ni a
+  `/health` (que dice `clave_cargada: true|false`). Sin ella → 503 que dice qué falta.
+- Antes de salir: DLP del Gateway (capa 4) sobre todo el texto; los tipos de `dlp_bloquear` del
+  consumidor paran la salida (403), el resto se registra (tipo, nunca el dato). Herramientas que
+  ejecuta Anthropic (`web_search`, `web_fetch`, `code_execution`, `mcp_servers`…) → 403 salvo permiso.
+  `anthropic-beta` sólo pasa si está en la lista del consumidor. `max_tokens` con tope por consumidor.
+- sha256 (y tamaño) de cada imagen o documento binario en el registro, nunca su contenido.
+- Tope de gasto por consumidor, en €: coste con `usage` y la tabla de precios de la config (Haiku 5.5:
+  0,10/0,50 $ por MTok hasta 100.000 tokens de prompt; fuente y fecha en el comentario). Cada petición
+  reserva su coste máximo antes de salir (dos a la vez no rebasan el tope); superado → 402
+  `tope_gasto_superado` con `gastado_eur`. El gasto se guarda en
+  `/var/lib/security-gateway/salida_gasto.json` (sobrevive al reinicio; ilegible → no sale nada).
+  Un stream cortado a medias se apunta por la cota, no por lo visto.
+- Registro `salida_anthropic` por petición: consumidor, modelo, tokens, coste, gasto, latencia,
+  veredicto, sha256 de adjuntos y tipos DLP. Métricas `vkf_gateway_salida_total` y
+  `vkf_gateway_salida_coste_eur_total`. `/health` → `componentes.salida_anthropic`.
+- `tests/test_salida_anthropic.py` (21) contra un falso de Anthropic (`httpx.MockTransport`), con el
+  SDK oficial incluido; workflow `pruebas-salida.yml` las corre en CI.
+
+### Sin cambios
+- `scan-text`, `scan-attachment`, sellos y admisión: igual que 0.5.0.
+
+### Pendiente
+- `eur_por_usd = 1.0` (cuenta de más mientras el dólar valga menos que el euro). Afinar con el BCE.
+- El tramo de más de 100.000 tokens (0,50/2,50 $) no lo verificó FIERRITUS el 13-dic.
+- `dlp_bloquear` de `flux-medicion` = sólo tarjeta (mide OCR de facturas: NIF/IBAN son su materia).
+  Decisión de SECURITUS.
+
 ## [0.5.0] · 2026-12-05 · sello por consumidor, verificable en su base (#1124 E2 A · #1129 A)
 
 El sello de 0.1–0.4 no lleva el sha256 del fichero (no ata el contenido) y se firma con la clave

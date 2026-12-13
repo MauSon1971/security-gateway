@@ -5,6 +5,7 @@ Endpoints:
     GET  /health
     POST /gateway/scan-text
     POST /gateway/scan-attachment
+    POST /salida/anthropic/v1/messages   (0.6.0 · salida controlada a Anthropic)
 """
 from __future__ import annotations
 
@@ -48,6 +49,7 @@ from .guards.dlp import scan_dlp
 from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
 from .guards.malware import MalwareGuard, categoria_firma
 from .rbac import require_role
+from .salida import Salida, error as error_salida
 
 
 # ------- Logging (JSON stdout + rotating file) -------
@@ -60,7 +62,9 @@ class JsonFormatter(logging.Formatter):
         }
         for attr in ("source_id", "action", "risk_score", "check", "reason",
                      "consumer", "auth", "prescan_matched", "windows", "latency_ms",
-                     "clasificador_riesgo", "clasificador_revisar", "clasificador_modo"):
+                     "clasificador_riesgo", "clasificador_revisar", "clasificador_modo",
+                     "modelo", "stream", "status", "veredicto", "tokens", "coste_eur", "gasto_eur",
+                     "adjuntos", "dlp"):
             if hasattr(record, attr):
                 obj[attr] = getattr(record, attr)
         if record.exc_info:
@@ -176,6 +180,7 @@ async def lifespan(app: FastAPI):
 
     _state.update(build_components(settings))
     _state["prompt_guard"] = guard
+    _state["salida"] = Salida()
     clamd = _state["clamd"].status(fresh=True)
     log.info(
         "ready",
@@ -187,6 +192,7 @@ async def lifespan(app: FastAPI):
         },
     )
     yield
+    await _state["salida"].cerrar()
     _BG.shutdown(wait=False, cancel_futures=True)
     log.info("shutdown", extra={"event": "shutdown"})
 
@@ -227,7 +233,8 @@ def _rate_key(request: Request) -> str:
     """Límite por CONSUMIDOR (861), no por IP: todo llega de 127.0.0.1 y un
     consumidor con atasco dejaba sin cupo a los demás (17-oct, 429 en COMMS)."""
     reg: ConsumerRegistry | None = _state.get("consumers")
-    tok = token_from_request(request)
+    # 0.6.0: el SDK de Anthropic manda el token del consumidor en x-api-key.
+    tok = token_from_request(request) or (request.headers.get("x-api-key") or "").strip() or None
     if reg is not None and tok:
         name = reg.lookup(tok)
         if name:
@@ -304,6 +311,7 @@ async def health() -> HealthResponse:
         "clamav": cst.as_dict() if cst else {"estado": "no_configurado", "vivo": False},
         "llamaguard": lst,
         "auth": reg.status() if reg else {"modo": "no_configurado"},
+        "salida_anthropic": _state["salida"].estado() if _state.get("salida") else {"estado": "no_configurado"},
     }
     clam_ok = bool(cst and cst.vivo)
     return HealthResponse(
@@ -643,6 +651,36 @@ async def scan_attachment(
         },
     )
     return res
+
+
+# ============================================================
+# 0.6.0 · Salida controlada hacia la API de Anthropic (Bridge #1381 A)
+# ============================================================
+def _token_salida(request: Request) -> str | None:
+    """El SDK oficial manda su `api_key` en `x-api-key`: ahí va el token del consumidor."""
+    return token_from_request(request) or (request.headers.get("x-api-key") or "").strip() or None
+
+
+@app.post("/salida/anthropic/v1/messages", include_in_schema=True)
+@limiter.limit("60/minute")
+async def salida_anthropic(request: Request) -> Response:
+    """Mismo cuerpo que la Messages API. Sólo consumidores identificados y autorizados en
+    `config/salida.toml`; la clave de Anthropic no sale nunca del Gateway. Ver `app/salida.py`."""
+    salida: Salida | None = _state.get("salida")
+    reg: ConsumerRegistry | None = _state.get("consumers")
+    if salida is None or reg is None:
+        return error_salida(503, "api_error", "salida_no_lista")
+    tok = _token_salida(request)
+    name = reg.lookup(tok) if tok else None
+    if name is None:
+        # Aquí no hay transición: un anónimo no sale nunca.
+        reg._note("salida_rechazado")
+        return error_salida(401, "authentication_error",
+                            "consumer_token_invalido" if tok else "consumer_token_requerido")
+    reg._note(name)
+    _METRIC_CONSUMER.labels(consumer=name, auth="token", endpoint=request.url.path).inc()
+    cuerpo = await request.body()
+    return await salida.enviar(name, cuerpo, {k.lower(): v for k, v in request.headers.items()})
 
 
 # ============================================================
